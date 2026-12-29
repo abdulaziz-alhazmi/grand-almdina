@@ -61,33 +61,37 @@ var S=null, muted=false, busy=false, currentChoices=[], lastScreen=null;
 function fresh(){return{day:1,money:600,health:100,energy:90,respect:10,wanted:0,mission:0,car:"سيارة الشارع القديمة",carHp:70,skill:1,armor:0,prisonDays:0,races:0,jobs:0,arrests:0,escapes:0,ended:false};}
 S=fresh();
 
-/* ---------- الصوت: مؤثرات أصلية تُصنع في المتصفح ---------- */
-var AC=null;
-function ac(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}if(AC&&AC.state==="suspended")AC.resume();return AC;}
-function tone(f0,f1,dur,type,vol,when){if(muted)return;var c=ac();if(!c)return;var t=c.currentTime+(when||0);var o=c.createOscillator(),g=c.createGain();o.type=type||"sine";o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(Math.max(30,f1),t+dur);g.gain.setValueAtTime(vol||.15,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+dur+.05);}
-function noise(dur,vol,freq,when){if(muted)return;var c=ac();if(!c)return;var t=c.currentTime+(when||0);var len=Math.floor(c.sampleRate*dur);var buf=c.createBuffer(1,len,c.sampleRate);var d=buf.getChannelData(0);for(var i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);var src=c.createBufferSource();src.buffer=buf;var f=c.createBiquadFilter();f.type="bandpass";f.frequency.value=freq||800;var g=c.createGain();g.gain.value=vol||.2;src.connect(f);f.connect(g);g.connect(c.destination);src.start(t);}
-var SFX={
- siren:function(){for(var i=0;i<4;i++){tone(700,1400,.32,"triangle",.14,i*.64);tone(1400,700,.32,"triangle",.14,i*.64+.32);}},
- engine:function(){tone(60,220,1.1,"sawtooth",.12);tone(90,330,1.1,"square",.05,.05);},
- skid:function(){noise(.7,.22,2400);tone(900,500,.7,"sawtooth",.05);},
- crash:function(){noise(.5,.35,300);tone(120,40,.5,"sine",.3);},
- cash:function(){tone(990,990,.12,"square",.1);tone(1320,1320,.25,"square",.1,.12);},
- door:function(){tone(90,45,.35,"sine",.35);noise(.2,.2,500);},
- jail:function(){noise(.4,.3,1800);tone(220,110,.6,"square",.12,.1);tone(70,40,.5,"sine",.35,.45);},
- radio:function(){tone(1560,1560,.09,"square",.08);noise(.25,.06,3000,.12);tone(1560,1560,.09,"square",.08,.42);},
- heli:function(){for(var i=0;i<14;i++)noise(.07,.16,400,i*.13);},
- sea:function(){noise(1.6,.1,500);noise(1.4,.08,700,.5);},
- alarm:function(){for(var i=0;i<3;i++)tone(880,880,.18,"square",.12,i*.3);},
- steps:function(){for(var i=0;i<6;i++)noise(.06,.12,350,i*.22);},
- shot:function(){noise(.12,.3,1500);tone(300,60,.15,"square",.15);},
- win:function(){[523,659,784,1046].forEach(function(f,i){tone(f,f,.28,"triangle",.14,i*.16);});},
- fail:function(){[392,330,262].forEach(function(f,i){tone(f,f,.35,"triangle",.13,i*.22);});},
- horn:function(){tone(370,370,.5,"square",.12);tone(466,466,.5,"square",.08);},
- phone:function(){tone(1046,1046,.15,"sine",.12);tone(1046,1046,.15,"sine",.12,.25);}
-};
+/* ---------- الصوت: تسجيلات حقيقية مرخصة، جوالات على السبيكر ولاسلكيات شرطة ---------- */
 var voiceEl=new Audio();voiceEl.preload="auto";
-function voice(name){if(muted||!name)return;try{voiceEl.pause();voiceEl.src="assets/voice/"+name+".mp3";var p=voiceEl.play();if(p&&p.catch)p.catch(function(){});}catch(e){}}
-function stopAudio(){try{voiceEl.pause();}catch(e){}}
+var sfxEl=new Audio();sfxEl.preload="auto";
+var seqId=0;
+["siren","engine","rev","skid","crash","heli","phone_ring","radio","patrol_radio","city","sea","phone_boss1","phone_layla1","radio_police1","radio_chase"].forEach(function(n){var a=new Audio();a.preload="auto";a.src="assets/sfx/"+n+".mp3";});
+function playFile(el,src,vol,maxSec,onDone){
+ if(muted){if(onDone)onDone();return;}
+ var done=false,timer=null;
+ function finish(){if(done)return;done=true;if(timer)clearTimeout(timer);el.onended=null;if(onDone)onDone();}
+ try{
+  el.pause();el.onended=finish;el.src=src;el.volume=vol||1;el.currentTime=0;
+  var pr=el.play();if(pr&&pr.catch)pr.catch(function(){finish();});
+ }catch(e){finish();return;}
+ if(maxSec)timer=setTimeout(finish,maxSec*1000);
+ else el.onloadedmetadata=function(){if(el.duration&&isFinite(el.duration))timer=setTimeout(finish,(el.duration+2)*1000);};
+}
+/* تسلسل صوتي: كل مقطع يبدأ بعد ما يخلص اللي قبله
+   sfx:اسم = مؤثر حقيقي، voice:اسم = صوت شخصية، call:اسم = جوال يرن ويرد على السبيكر، radio:اسم = لاسلكي شرطة بتشويشه */
+function seq(items){
+ seqId++;var id=seqId,i=0;
+ function next(){
+  if(id!==seqId||muted||i>=items.length)return;
+  var parts=items[i++].split(":"),kind=parts[0],name=parts[1],cap=parts[2]?parseFloat(parts[2]):0;
+  var src=kind==="voice"?"assets/voice/"+name+".mp3":kind==="call"?"assets/sfx/phone_"+name+".mp3":kind==="radio"?"assets/sfx/radio_"+name+".mp3":"assets/sfx/"+name+".mp3";
+  playFile(voiceEl,src,1,cap,next);
+ }
+ next();
+}
+function sfx(name){seqId++;playFile(sfxEl,"assets/sfx/"+name+".mp3",.95,0,null);}
+function voice(name){seq(["voice:"+name]);}
+function stopAudio(){seqId++;try{voiceEl.pause();}catch(e){}try{sfxEl.pause();}catch(e){}}
 
 /* ---------- المهمات الاثنتا عشرة ---------- */
 var MISSIONS=[
@@ -152,11 +156,13 @@ function show(title,text,choices,opts){
   var b=document.createElement("button");b.type="button";b.className="choice";
   b.setAttribute("aria-label","الخيار "+AR[i]+": "+c.label+(c.hint?". "+c.hint:""));
   b.innerHTML="<span class='num' aria-hidden='true'>"+AR[i]+"</span><span>"+c.label+(c.hint?"<span class='hint'>"+c.hint+"</span>":"")+"</span>";
-  b.onclick=function(){if(busy)return;busy=true;setTimeout(function(){busy=false;},150);ac();stopAudio();c.fn();};
+  b.onclick=function(){if(busy)return;busy=true;setTimeout(function(){busy=false;},150);stopAudio();c.fn();};
   choicesEl.appendChild(b);
  });
- if(opts.sfx&&SFX[opts.sfx])SFX[opts.sfx]();
- if(opts.voice)setTimeout(function(){voice(opts.voice);},opts.sfx?900:60);
+ if(opts.seq)seq(opts.seq);
+ else if(opts.sfx&&opts.voice)seq(["sfx:"+opts.sfx+":2.4","voice:"+opts.voice]);
+ else if(opts.sfx)sfx(opts.sfx);
+ else if(opts.voice)voice(opts.voice);
  titleEl.focus({preventScroll:false});
  window.scrollTo(0,0);
 }
@@ -165,34 +171,40 @@ function back(fn){return{label:"رجوع",fn:fn||hub};}
 
 /* ---------- القائمة والمدينة ---------- */
 function menu(){
- show("جراند المدينة — ليالي الساحل","أنت فارس، وليلى شريكتك، في مدينة ساحلية ما تنام: مهمات من المدراء، مطاردات شرطة بالمروحيات، سجن ومحاكم وعصابات، وحياة كاملة بين البيت والكراج والميناء والسوق.\nابدأ بتجربة الصوت عشان تسمع الشرطة والمحرك وأصوات الشخصيات.",[
-  {label:"تجربة الصوت: الشرطة والمحرك والشخصيات",hint:"صفارات ولاسلكي وصوت ليلى والمدير",fn:soundTest},
+ show("جراند المدينة — ليالي الساحل","أنت فارس، وليلى شريكتك، في مدينة ساحلية ما تنام: مهمات من المدراء، مطاردات شرطة بالمروحيات، سجن ومحاكم وعصابات، وحياة كاملة بين البيت والكراج والميناء والسوق.\nابدأ بتجربة الصوت عشان تسمع المؤثرات الحقيقية: صفارات ومحرك ومطاردة، وجوالات ترن ويردون عليها على السبيكر، ولاسلكيات شرطة بتشويشها.",[
+  {label:"تجربة الصوت: مؤثرات حقيقية وجوالات ولاسلكيات",hint:"صفارات ومحرك ومروحية، جوال يرن ويردون على السبيكر، ولاسلكي شرطة",fn:function(){soundTest("full");}},
   {label:"ابدأ اللعبة من أول مهمة",hint:"١٢ مهمة قصة وحياة مدينة مفتوحة بينها",fn:function(){S=fresh();intro();}},
   {label:"كيف ألعب؟",fn:howTo}
  ],{sfx:"sea"});
 }
 function howTo(){
- show("كيف تلعب","كل شاشة فيها خيارات مرقمة من واحد إلى تسعة كحد أقصى، والرجوع آخر خيار دائماً. اضغط الزر أو رقم لوحة المفاتيح.\nبين المهمات تعيش في المدينة: تنام وتاكل في البيت، تصلّح سيارتك عند مدير الكراج، تشتغل عند مديرة الميناء، تتسابق على الكورنيش، وتدفع غرامتك أو تدخل السجن إذا قبضت عليك الشرطة.\nنجوم المطلوب تزيد مع المشاكل، وتنقص إذا نمت أو دفعت الغرامة. إذا انقبض عليك تدخل سجن الساحل وتختار: تقضي يومك، تشتغل، توكّل محامي، أو تهرب.",[
+ show("كيف تلعب","كل شاشة فيها خيارات مرقمة من واحد إلى تسعة كحد أقصى، والرجوع آخر خيار دائماً. اضغط الزر أو رقم لوحة المفاتيح.\nبين المهمات تعيش في المدينة: تنام وتاكل في البيت، تصلّح سيارتك عند مدير الكراج، تشتغل عند مديرة الميناء، تتسابق على الكورنيش، وتدفع غرامتك أو تدخل السجن إذا قبضت عليك الشرطة.\nالمدراء يتصلون عليك بالجوال وترد عليهم على السبيكر، والشرطة تتكلم باللاسلكي في المطاردات ومركز الشرطة، وتقدر تتصل بليلى وسليم من البيت على السبيكر.\nنجوم المطلوب تزيد مع المشاكل، وتنقص إذا نمت أو دفعت الغرامة. إذا انقبض عليك تدخل سجن الساحل وتختار: تقضي يومك، تشتغل، توكّل محامي، أو تهرب.",[
   {label:"ابدأ اللعبة",fn:function(){S=fresh();intro();}},back(menu)
  ]);
 }
-function soundTest(){
- show("تجربة الصوت","اسمع: صفارات الشرطة والمحرك والانزلاق، ثم صوت الشرطة باللاسلكي، ثم ليلى، ثم المدير سليم. إذا سمعتها كلها فالصوت جاهز.",[
-  {label:"شغّل تجربة الصوت من جديد",fn:soundTest},
+function soundTest(part){
+ muted=false;document.getElementById("muteBtn").textContent="🔊 الصوت شغال — اضغط للكتم";
+ var seqs={
+  full:["sfx:siren","sfx:engine","sfx:skid","call:boss1","radio:police1","sfx:heli","sfx:crash","call:layla1"],
+  phone:["call:boss1","call:layla1"],
+  radio:["sfx:patrol_radio","radio:police1","radio:chase"],
+  chase:["sfx:siren","sfx:rev","sfx:skid","sfx:crash","sfx:heli","sfx:alarm"]
+ };
+ show("تجربة الصوت — مؤثرات حقيقية","اسمع بالترتيب: صفارات شرطة حقيقية، محرك سيارة، انزلاق إطارات، ثم جوالك يرن والمدير سليم يرد على السبيكر، ثم لاسلكي الشرطة يطلب الدوريات بتشويشه، ثم مروحية واصطدام، وآخر شيء ليلى ترد على الجوال على السبيكر.\nكلها تسجيلات حقيقية. إذا ودك توقفها اضغط زر إيقاف الصوت الحالي، وتقدر تسمع الجوالات أو اللاسلكيات أو المطاردة لحالها من الخيارات.",[
+  {label:"شغّل التجربة الكاملة من جديد",fn:function(){soundTest("full");}},
+  {label:"الجوالات على السبيكر بس",hint:"يرن الجوال، المدير سليم يرد على السبيكر، ثم ليلى",fn:function(){soundTest("phone");}},
+  {label:"لاسلكيات الشرطة بس",hint:"لاسلكي دوريات بتشويشه وردود الشرطة",fn:function(){soundTest("radio");}},
+  {label:"المطاردة بس",hint:"صفارات ومحرك وانزلاق واصطدام ومروحية وجرس إنذار",fn:function(){soundTest("chase");}},
   {label:"ابدأ اللعبة",fn:function(){S=fresh();intro();}},
   back(menu)
- ],{sfx:"siren"});
- setTimeout(function(){SFX.engine();},2600);
- setTimeout(function(){SFX.skid();voice("police1");},3900);
- setTimeout(function(){voice("layla1");},12500);
- setTimeout(function(){voice("boss1");},21500);
+ ],{seq:seqs[part||"full"]});
 }
 function intro(){
  show("أول ليلة في مدينة الساحل","وصل فارس وليلى المدينة بسيارة قديمة وستمئة ريال وحلم واحد: يصيرون أحراراً. لكن المدير سليم يعرف اسم فارس من زمان، وهاتفه يرن الآن.\nليلى: «إذا رديت، دخلنا اللعبة. وإذا ما رديت، بننام في السيارة».",[
   {label:"رد على المدير سليم وابدأ أول مهمة",fn:function(){startMission(0);}},
   {label:"تجاهل الاتصال وعش في المدينة أولاً",hint:"بيت وكراج وميناء وسوق وكورنيش",fn:hub},
-  {label:"اسمع صوت فارس وليلى",fn:function(){voice("hero1");setTimeout(function(){voice("layla1");},9500);introSoon();}}
- ],{sfx:"phone",voice:"intro"});
+  {label:"اسمع صوت فارس وليلى",fn:function(){seq(["voice:hero1","call:layla1"]);}}
+ ],{seq:["sfx:phone_ring","voice:intro"]});
 }
 function introSoon(){/* تبقى الشاشة كما هي أثناء سماع الأصوات */}
 function hub(){
@@ -212,7 +224,7 @@ function hub(){
  ch.push({label:"مركز الشرطة: دفع الغرامة وتصفير النجوم",fn:policeStation});
  ch.push({label:"المستشفى: علاج كامل",fn:function(){hospital(false);}});
  ch.push(back(menu));
- show("مدينة الساحل — اليوم "+S.day,"المدينة قدامك: أضواء الكورنيش، صوت البحر، ودورية تمر ببطء في آخر الشارع."+(S.wanted>0?"\nالشرطة تدور عليك الآن، نجومك "+S.wanted+" من خمسة.":"\nما عليك بلاغات اليوم، الشوارع هادية."),ch,{sfx:"sea"});
+ show("مدينة الساحل — اليوم "+S.day,"المدينة قدامك: أضواء الكورنيش، صوت البحر، ودورية تمر ببطء في آخر الشارع."+(S.wanted>0?"\nالشرطة تدور عليك الآن، نجومك "+S.wanted+" من خمسة.":"\nما عليك بلاغات اليوم، الشوارع هادية."),ch,{sfx:S.wanted>0?"siren":"city"});
 }
 function freeLife(){
  show("ملك مدينة الساحل","القصة خلصت وفارس وليلى أحرار. المدينة تحترم اسمك، والمدراء يتصلون عليك بالاسم. تقدر تكمل تعيش وتتسابق وتشتغل، أو تبدأ من جديد.",[
@@ -227,6 +239,8 @@ function home(){
   {label:"نم حتى بكرة",hint:"طاقة وصحة ترجع، ونجوم المطلوب تنقص نجمة",fn:sleepHome},
   {label:"كل وجبة كاملة مع ليلى",hint:"٥٠ ريال — صحة وطاقة تزيد",fn:function(){if(S.money<50)return noMoney(home);S.money-=50;S.health+=20;S.energy+=15;clamp();show("عشاء البيت","أكلتما وضحكتما على أخبار المدينة. ليلى: «أحلى ليلة هي اللي ما نسمع فيها صفارات».",[{label:"ارجع للمدينة",fn:hub},back(home)],{voice:"home"});}},
   {label:"تحدث مع ليلى عن خططكم",fn:function(){S.respect+=1;show("كلام آخر الليل","ليلى: «ما أبي قصر يا فارس، أبي نصحى يوم وما نخاف من طرق الباب». وعدتها أن النهاية بتكون حرة.",[{label:"ارجع للمدينة",fn:hub},back(home)],{voice:"layla1"});}},
+  {label:"اتصل بليلى وحطها على السبيكر",hint:"يرن جوالها وترد عليك على السبيكر",fn:function(){show("مكالمة على السبيكر — ليلى","حطيت الجوال على الطاولة وشغّلت السبيكر. يرن… ثم ترد ليلى وصوتها يطلع على السبيكر ويسمعه البيت كله.",[{label:"اقفل المكالمة وارجع للبيت",fn:home},back(hub)],{seq:["call:layla1"]});}},
+  {label:"اتصل بالمدير سليم على السبيكر",hint:"يرن جواله ويرد على السبيكر",fn:function(){show("مكالمة على السبيكر — المدير سليم","طلبت سليم وحطيته على السبيكر عشان ليلى تسمع معك. يرن الجوال… ثم يرد سليم بصوته الثقيل على السبيكر.",[{label:"اقفل المكالمة وارجع للبيت",fn:home},back(hub)],{seq:["call:boss1"]});}},
   back(hub)],{sfx:"sea"});
 }
 function sleepHome(){
@@ -236,10 +250,10 @@ function sleepHome(){
 }
 function garage(){
  var ch=[
-  {label:"صلّح السيارة كاملة",hint:"التكلفة حسب الضرر — سيارتك الآن "+S.carHp+"٪",fn:function(){var cost=Math.round((100-S.carHp)*4);if(cost===0)return show("الكراج","أبو راكان يضحك: «سيارتك سليمة يا فارس، ما تحتاج شيء».",[back(garage)],{voice:"garage1"});if(S.money<cost)return noMoney(garage);S.money-=cost;S.carHp=100;SFX.cash();show("تصليح كامل","دفعت "+cost+" ريال. أبو راكان مسح يده وقال: «رجعت وحش. بس لا تجيب لي الشرطة لباب الكراج».",[{label:"ارجع للمدينة",fn:hub},back(garage)],{voice:"garage1"});}},
+  {label:"صلّح السيارة كاملة",hint:"التكلفة حسب الضرر — سيارتك الآن "+S.carHp+"٪",fn:function(){var cost=Math.round((100-S.carHp)*4);if(cost===0)return show("الكراج","أبو راكان يضحك: «سيارتك سليمة يا فارس، ما تحتاج شيء».",[back(garage)],{voice:"garage1"});if(S.money<cost)return noMoney(garage);S.money-=cost;S.carHp=100;show("تصليح كامل","دفعت "+cost+" ريال. أبو راكان مسح يده وقال: «رجعت وحش. بس لا تجيب لي الشرطة لباب الكراج».",[{label:"ارجع للمدينة",fn:hub},back(garage)],{sfx:"cash",voice:"garage1"});}},
   {label:"طوّر مهارة القيادة عند أبو راكان",hint:"٨٠٠ ريال — فرص نجاحك في المهمات والمطاردات تزيد",fn:function(){if(S.money<800)return noMoney(garage);S.money-=800;S.skill++;show("تدريب قيادة","علّمك أبو راكان الانزلاق المضبوط والدوران في الزقاق الضيق. مهارتك الآن "+S.skill+".",[{label:"ارجع للمدينة",fn:hub},back(garage)],{sfx:"skid"});}}
  ];
- CARS.forEach(function(c){if(c[1]>0&&S.car!==c[0])ch.push({label:"اشترِ "+c[0],hint:c[1]+" ريال — سرعة وقوة أعلى في المطاردات",fn:function(){if(S.money<c[1])return noMoney(garage);S.money-=c[1];S.car=c[0];S.carHp=100;S.skill+=0;show("سيارة جديدة","صارت عندك "+c[0]+". ليلى تدور حولها: «الحين المدينة بتعرفنا من صوت المحرك».",[{label:"جرّب صوت محركها",fn:function(){SFX.engine();garage();}},{label:"ارجع للمدينة",fn:hub},back(garage)],{sfx:"engine"});}});});
+ CARS.forEach(function(c){if(c[1]>0&&S.car!==c[0])ch.push({label:"اشترِ "+c[0],hint:c[1]+" ريال — سرعة وقوة أعلى في المطاردات",fn:function(){if(S.money<c[1])return noMoney(garage);S.money-=c[1];S.car=c[0];S.carHp=100;S.skill+=0;show("سيارة جديدة","صارت عندك "+c[0]+". ليلى تدور حولها: «الحين المدينة بتعرفنا من صوت المحرك».",[{label:"جرّب صوت محركها",hint:"تشغيل محرك حقيقي ثم دعسة بنزين",fn:function(){show("صوت المحرك","دوّرت المفتاح… اشتغل المحرك، ثم دعست البنزين وارتفع صوته.",[{label:"ارجع للكراج",fn:garage},back(hub)],{seq:["sfx:keys","sfx:engine","sfx:rev"]});}},{label:"ارجع للمدينة",fn:hub},back(garage)],{sfx:"engine"});}});});
  ch.push(back(hub));
  show("كراج أبو راكان","ريحة زيت وبنزين، وصوت مفاتيح ومحركات. أبو راكان مدير الكراج يرفع راسه من تحت سيارة: «فارس! الشرطة سألت عنك أمس».",ch,{sfx:"engine",voice:"garage1"});
 }
@@ -249,23 +263,24 @@ function port(){
    if(S.energy<25)return show("الميناء","نورة تنظر لك: «وجهك يقول إنك ما نمت. روح ارتاح وارجع».",[back(port)]);
    S.energy-=25;S.money+=j[1];S.jobs++;clamp();
    var trouble=Math.random()<.25;
-   if(trouble){S.wanted=Math.min(5,S.wanted+1);show("شغل الميناء — مشكلة","خلصت الشغل وأخذت "+j[1]+" ريال، بس مفتش الميناء شاف وجهك وكتب بلاغاً. نجومك زادت نجمة.",[{label:"اهرب قبل ما توصل الدورية",fn:function(){chase(1,hub);}},{label:"ارجع للمدينة بهدوء",fn:hub}],{sfx:"radio",voice:"police1"});}
+   if(trouble){S.wanted=Math.min(5,S.wanted+1);show("شغل الميناء — مشكلة","خلصت الشغل وأخذت "+j[1]+" ريال، بس مفتش الميناء شاف وجهك وكتب بلاغاً. نجومك زادت نجمة.",[{label:"اهرب قبل ما توصل الدورية",fn:function(){chase(1,hub);}},{label:"ارجع للمدينة بهدوء",fn:hub}],{seq:["sfx:radio:1.6","radio:police1"]});}
    else show("شغل الميناء","خلصت الشغل وأخذت "+j[1]+" ريال. نورة مديرة الميناء أومأت لك: «شغل نظيف يا فارس».",[{label:"ارجع للمدينة",fn:hub},back(port)],{sfx:"cash"});
  }};});
  ch.push(back(hub));
- show("ميناء الساحل — المديرة نورة","رافعات تصرّ، وسفن تزمّر، ونورة مديرة الميناء تمشي بين العمال بدفترها. «عندي شغل، بس ما أبي مشاكل مع الشرطة في مينائي».",ch,{sfx:"horn"});
+ show("ميناء الساحل — المديرة نورة","رافعات تصرّ، وسفن تزمّر، ونورة مديرة الميناء تمشي بين العمال بدفترها. «عندي شغل، بس ما أبي مشاكل مع الشرطة في مينائي».",ch,{sfx:"ship_horn"});
 }
 function market(){
  show("سوق المدينة القديم","باعة ينادون، وريحة قهوة وبهارات، وليلى تتفرج على المحلات.",[
   {label:"اشترِ وجبة سوق كبيرة",hint:"٨٠ ريال — صحة وطاقة",fn:function(){if(S.money<80)return noMoney(market);S.money-=80;S.health+=25;S.energy+=20;clamp();show("وجبة السوق","أكلت حتى شبعت. البائع قال: «وجهك مألوف… أنت اللي تهرب من الشرطة؟» وضحك.",[{label:"ارجع للمدينة",fn:hub},back(market)],{sfx:"cash"});}},
   {label:"اشترِ درعاً خفيفاً",hint:"١٥٠٠ ريال — يقلل ضرر الفشل والمطاردات",fn:function(){if(S.armor>0)return show("السوق","عندك درع أصلاً يا فارس.",[back(market)]);if(S.money<1500)return noMoney(market);S.money-=1500;S.armor=1;show("درع جديد","لبست الدرع تحت قميصك. ليلى: «الحين قلبي أهدأ شوي».",[{label:"ارجع للمدينة",fn:hub},back(market)],{sfx:"cash"});}},
   {label:"اشترِ علبة علاج",hint:"٣٠٠ ريال — صحة كاملة فوراً",fn:function(){if(S.money<300)return noMoney(market);S.money-=300;S.health=100;show("علاج","ضمّدت جروحك ورجعت صحتك كاملة.",[{label:"ارجع للمدينة",fn:hub},back(market)],{sfx:"cash"});}},
-  back(hub)]);
+  back(hub)],{sfx:"market"});
 }
 function policeStation(){
  var fine=S.wanted*600;
  show("مركز شرطة الساحل","علم يرفرف، ودوريات تصطف، والضابط المناوب ينظر لك من فوق نظارته."+(S.wanted>0?"\nغرامتك الحالية "+fine+" ريال مقابل تصفير نجومك ال"+S.wanted+".":"\nما عليك شيء اليوم. الضابط: «يوم هادئ يا فارس؟ غريبة»."),[
   {label:"ادفع الغرامة وصفّر النجوم",hint:fine+" ريال",fn:function(){if(S.wanted===0)return policeStation();if(S.money<fine)return noMoney(policeStation);S.money-=fine;S.wanted=0;show("غرامة مدفوعة","دفعت "+fine+" ريال وطلعت بورقة رسمية. الضابط: «لا ترجع لنا ببلاغ جديد».",[{label:"ارجع للمدينة حراً",fn:hub}],{sfx:"cash",voice:"police2"});}},
+  {label:"اسمع لاسلكي الدوريات",hint:"تشويش لاسلكي وبلاغات الدوريات وهي ترد على بعضها",fn:function(){show("لاسلكي مركز الشرطة","الضابط المناوب رافع صوت اللاسلكي. تشويش… ثم بلاغات الدوريات تتوالى وترد على بعضها.",[{label:"ارجع لمركز الشرطة",fn:policeStation},back(hub)],{seq:["sfx:patrol_radio","radio:police2"]});}},
   {label:"سلّم نفسك وادخل السجن",hint:"تنتهي نجومك بعد قضاء العقوبة",fn:function(){arrested("سلّمت نفسك عند باب المركز. الضابط صفّد يديك بهدوء: «أخيراً عقلت يا فارس».");}},
   back(hub)],{sfx:"radio"});
 }
@@ -282,20 +297,20 @@ function race(){
     if(S.money<200)return noMoney(race);S.money-=200;S.energy-=15;S.races++;
     var power=.35+S.skill*.07+(S.carHp/100)*.25+(CARS.filter(function(c){return c[0]===S.car;})[0][2]-1)*.08;
     if(Math.random()<power){S.money+=1500;S.respect+=3;clamp();show("فزت بالسباق!","عبرت خط النهاية أولاً والجمهور يهتف باسمك. أخذت ١٥٠٠ ريال وسمعتك زادت.",[{label:"ارجع للمدينة",fn:hub},back(race)],{sfx:"win",voice:"mission_win"});}
-    else{S.carHp-=18;clamp();var cop=Math.random()<.4;if(cop){S.wanted=Math.min(5,S.wanted+1);show("خسرت… والشرطة وصلت","جيت ثالثاً، وقبل ما توقف وصلت الدوريات تفرق المتسابقين. نجومك زادت.",[{label:"اهرب من الدورية",fn:function(){chase(1,hub);}},{label:"اختبئ بين الجمهور",fn:hub}],{sfx:"siren",voice:"chase"});}
+    else{S.carHp-=18;clamp();var cop=Math.random()<.4;if(cop){S.wanted=Math.min(5,S.wanted+1);show("خسرت… والشرطة وصلت","جيت ثالثاً، وقبل ما توقف وصلت الدوريات تفرق المتسابقين. نجومك زادت.",[{label:"اهرب من الدورية",fn:function(){chase(1,hub);}},{label:"اختبئ بين الجمهور",fn:hub}],{seq:["sfx:siren:2.4","radio:chase"]});}
     else show("خسرت السباق","جيت ثالثاً وسيارتك انخدشت. ليلى: «المرة الجاية نصلّح المحرك أولاً».",[{label:"ارجع للمدينة",fn:hub},back(race)],{sfx:"fail",voice:"mission_fail"});}
   }},
-  back(hub)],{sfx:"engine"});
+  back(hub)],{sfx:"rev"});
 }
 
 /* ---------- محرك المهمات ---------- */
 function startMission(idx){
  var m=MISSIONS[idx];
  if(S.energy<20)return show("تعبان يا فارس","طاقتك "+S.energy+" بس. نم أو كل قبل المهمة، المدينة ما ترحم التعبان.",[{label:"روح البيت",fn:home},back(hub)]);
- show("المهمة "+AR[idx]+": "+m.t,"من "+m.giver+" — المكافأة "+m.reward+" ريال.\n\n"+m.intro,[
+ show("المهمة "+AR[idx]+": "+m.t,"من "+m.giver+" — المكافأة "+m.reward+" ريال.\n📱 جوالك يرن… رديت وحطيته على السبيكر.\n\n"+m.intro,[
   {label:"ابدأ المهمة",fn:function(){missionStage(idx,0,0);}},
   {label:"أجّلها وارجع للمدينة",fn:hub}
- ],{sfx:"phone",voice:m.voice});
+ ],{seq:["call:"+m.voice]});
 }
 function missionStage(idx,stage,fails){
  var m=MISSIONS[idx];
@@ -359,10 +374,10 @@ function chase(level,done){
     if(Math.random()<chance){heat--;S.carHp-=5;clamp();show("المطاردة — الجولة "+AR[round-1]+" من ثلاث",mv[2]+"\nالشرطة تبتعد… بس المطاردة ما خلصت.",[{label:"كمّل الهرب",fn:step}],{sfx:"skid"});}
     else{heat++;S.carHp-=14;S.health-=S.armor?4:8;clamp();
       if(heat>=6||S.carHp<=0||S.health<=0)return arrested("حاصرتك الدوريات من كل جهة وأطفأت سيارتك. اللاسلكي يصرخ: «تم الإمساك بالمطلوب».");
-      show("المطاردة — الجولة "+AR[round-1]+" من ثلاث",mv[2]+"\nبس الدوريات قربت أكثر وسيارتك تتضرر.",[{label:"كمّل الهرب",fn:step}],{sfx:"crash",voice:"chase"});}
+      show("المطاردة — الجولة "+AR[round-1]+" من ثلاث",mv[2]+"\nبس الدوريات قربت أكثر وسيارتك تتضرر، واللاسلكي يصرخ بموقعك.",[{label:"كمّل الهرب",fn:step}],{seq:["sfx:crash:1.8","radio:chase"]});}
   }};});
   ch.push({label:"استسلم واقف على جنب",fn:function(){arrested("وقفت على جنب ورفعت يديك. الضابط: «قرار عاقل أخيراً يا فارس».");}});
-  show("مطاردة شرطة! الجولة "+AR[round-1]+" من ثلاث","صفارات من كل جهة، ولاسلكي يصرخ باسمك، ونجومك "+S.wanted+" من خمسة. اختر طريق الهرب بسرعة.",ch,{sfx:round===1?"siren":"heli",voice:round===1?"chase":null});
+  show("مطاردة شرطة! الجولة "+AR[round-1]+" من ثلاث","صفارات من كل جهة، ولاسلكي الشرطة يصرخ باسمك وموقعك، ونجومك "+S.wanted+" من خمسة. اختر طريق الهرب بسرعة.",ch,round===1?{seq:["sfx:siren:2.6","radio:chase"]}:{sfx:"heli"});
  }
  step();
 }
@@ -371,7 +386,7 @@ function chase(level,done){
 function arrested(how){
  S.arrests++;S.prisonDays=Math.max(1,S.wanted);S.wanted=0;S.money=Math.max(0,S.money-300);clamp();
  show("انقبض عليك!",how+"\nأخذوا منك ٣٠٠ ريال غرامة فورية، وحكمك "+S.prisonDays+" يوم في سجن الساحل.",[
-  {label:"ادخل سجن الساحل",fn:prison}],{sfx:"jail",voice:"arrest"});
+  {label:"ادخل سجن الساحل",fn:prison}],{seq:["sfx:jail:1.8","radio:arrest"]});
 }
 function prison(){
  if(S.prisonDays<=0){
@@ -383,7 +398,7 @@ function prison(){
   {label:"اشتغل في ورشة السجن",hint:"تكسب ٢٥٠ ريال وينقص يوم",fn:function(){S.prisonDays--;S.day++;S.money+=250;S.energy-=20;clamp();show("ورشة السجن","اشتغلت في النجارة وكسبت ٢٥٠ ريال. السجّان: «يدك نظيفة يا فارس، غريبة».",[{label:"كمّل",fn:prison}],{sfx:"cash"});}},
   {label:"وكّل محامياً يطلعك",hint:"٢٠٠٠ ريال — خروج فوري",fn:function(){if(S.money<2000)return noMoney(prison);S.money-=2000;S.prisonDays=0;show("المحامي وصل","المحامي قلب الأوراق ساعة واحدة وطلع بورقة إفراج. «المدير سليم دفع نصها، يقول دين قديم».",[{label:"اطلع من السجن",fn:prison}],{sfx:"cash"});}},
   {label:"اهرب وقت تبديل الحراس",hint:"ليلى جهزت الطريق — مخاطرة كبيرة",fn:function(){
-    if(Math.random()<.55+S.skill*.04){S.prisonDays=0;S.wanted=3;S.escapes++;show("هربت من السجن!","مشيت بهدوء وقت تبديل الحراس، ثم ركضت عند صوت الجرس. ليلى كانت تنتظر بسيارة عند السور. بس نجومك صارت ثلاثة!",[{label:"اهرب من دوريات السجن",fn:function(){chase(3,hub);}}],{sfx:"alarm",voice:"prison_break"});}
+    if(Math.random()<.55+S.skill*.04){S.prisonDays=0;S.wanted=3;S.escapes++;show("هربت من السجن!","مشيت بهدوء وقت تبديل الحراس، ثم ركضت عند صوت الجرس. ليلى كانت تنتظر بسيارة عند السور. بس نجومك صارت ثلاثة!",[{label:"اهرب من دوريات السجن",fn:function(){chase(3,hub);}}],{seq:["sfx:alarm:2","sfx:run:2","voice:prison_break"]});}
     else{S.prisonDays+=2;S.health-=10;clamp();show("انمسكت عند السور","الكشاف ثبت عليك والحراس نزلوا عليك. زاد حكمك يومين. السجّان يضحك: «محاولة حلوة يا فارس».",[{label:"ارجع لزنزانتك",fn:prison}],{sfx:"alarm",voice:"jail1"});}
   }},
   {label:"تحدث مع السجناء واجمع أخبار المدينة",hint:"سمعة تزيد",fn:function(){S.respect+=2;show("أخبار السجن","سجين عجوز قال: «سليم يبيع الكل يا فارس، حتى أنت». حفظت الكلام في قلبك.",[{label:"كمّل يومك",fn:prison}],{sfx:"steps"});}}
