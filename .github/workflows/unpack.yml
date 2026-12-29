@@ -1,0 +1,22 @@
+name: unpack
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack assets and rename game
+        run: |
+          set -e
+          if [ -f grand-assets.zip ]; then unzip -o grand-assets.zip; rm grand-assets.zip; fi
+          if [ ! -d assets/voice ]; then v=$(find . -type d -name voice -not -path './.git/*' | head -n 1); if [ -n "$v" ]; then mkdir -p assets; cp -r "$v" assets/voice; fi; fi
+          if [ -f jrnd-lmdyn.html ]; then mv -f jrnd-lmdyn.html index.html; fi
+          find . -path ./.git -prune -o -type f -print | sort
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -A
+          if ! git diff --cached --quiet; then git commit -m "Unpack assets, publish index.html"; git push; fi
